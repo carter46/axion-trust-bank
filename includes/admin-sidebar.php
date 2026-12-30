@@ -65,7 +65,7 @@
             </a>
             <a href="<?php echo SITE_URL; ?>/admin/investment-funding" class="menu-item <?php echo (strpos($_SERVER['REQUEST_URI'], '/admin/investment-funding') !== false) ? 'active' : ''; ?>">
                 <i class="fas fa-money-bill-wave"></i>
-                <span>Crypto Funding</span>
+                <span>External Funding</span>
             </a>
             <a href="<?php echo SITE_URL; ?>/admin/branding" class="menu-item <?php echo (strpos($_SERVER['REQUEST_URI'], '/admin/branding') !== false) ? 'active' : ''; ?>">
                 <i class="fas fa-palette"></i>

@@ -134,6 +134,7 @@ $controllerMap = [
     'profile' => 'ProfileController',
     'admin' => 'AdminController',
     'investment' => 'InvestmentController',
+    'add-money' => 'AccountFundingController',
     'investments' => 'HomeController',
     'about' => 'HomeController',
     'services' => 'HomeController',

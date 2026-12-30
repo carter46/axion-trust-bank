@@ -816,6 +816,14 @@ include __DIR__ . '/../../includes/admin-modals.php';
           </div>
           <button class="action-btn" type="button">Set Country</button>
         </div>
+        <div class="action-card" onclick="openFundsFreezeModal()">
+          <div class="action-header">
+            <div class="action-icon">🔐</div>
+            <div class="action-title">Account Funds</div>
+          </div>
+          <div class="action-desc">Freeze or restore funds on a specific checking or savings account. The user can still sign in and view balances.</div>
+          <button class="action-btn" type="button">Manage Funds</button>
+        </div>
                         </div>
 
     <!-- Statistics Grid -->
@@ -1955,6 +1963,106 @@ function handleExternalAdjustment() {
       }
       updateHint();
       document.getElementById('adminUserCountry').addEventListener('change', updateHint);
+    }
+
+    function openFundsFreezeModal() {
+      document.querySelectorAll('#fundsFreezeModal').forEach(existing => existing.remove());
+      const accounts = <?php echo json_encode(array_map(static function ($account) {
+        return [
+          'id' => (int)$account['id'],
+          'type' => (string)($account['account_type'] ?? 'Account'),
+          'number' => (string)($account['account_number'] ?? ''),
+          'frozen' => !empty($account['funds_frozen']) && (empty($account['funds_frozen_until']) || strtotime($account['funds_frozen_until']) > time()),
+          'until' => $account['funds_frozen_until'] ?? null,
+          'closed' => ($account['status'] ?? '') === 'closed',
+        ];
+      }, $accounts), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
+      const modal = document.createElement('div');
+      modal.id = 'fundsFreezeModal';
+      modal.className = 'modal';
+      modal.innerHTML = `<div class="modal-content">
+        <div class="modal-header"><h3>Account Funds</h3><span class="close" onclick="closeFundsFreezeModal()">&times;</span></div>
+        <div class="modal-body">
+          <p style="color:#64748b;font-size:14px">A funds freeze keeps sign-in and balance viewing available while preventing transfers from the selected account.</p>
+          <div class="form-group"><label for="fundsFreezeAccount">Account</label><select id="fundsFreezeAccount" class="form-input"></select></div>
+          <div id="fundsFreezeState" style="font-size:13px;margin:8px 0 14px"></div>
+          <div id="fundsFreezeControls">
+            <div class="form-group"><label for="fundsFreezeDays">Freeze for</label><select id="fundsFreezeDays" class="form-input"><option value="1">1 day</option><option value="3">3 days</option><option value="7" selected>7 days</option><option value="14">14 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">365 days</option></select></div>
+            <div class="form-group"><label for="fundsFreezeReason">Reason</label><input id="fundsFreezeReason" class="form-input" maxlength="255" value="Administrative review"></div>
+            <label style="display:flex;gap:8px;align-items:center;margin:12px 0"><input type="checkbox" id="fundsFreezeEmail" checked> Email the user about this freeze</label>
+          </div>
+          <div id="fundsFreezeStatus" style="font-size:12px;color:#64748b;min-height:18px"></div>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn-secondary" onclick="closeFundsFreezeModal()">Close</button><button type="button" class="btn-primary" id="fundsFreezeSubmit" onclick="submitFundsFreeze()">Freeze funds</button></div>
+      </div>`;
+      document.body.appendChild(modal);
+      modal.style.display = 'flex';
+      document.body.style.overflow = 'hidden';
+      const select = document.getElementById('fundsFreezeAccount');
+      accounts.forEach(account => {
+        const option = document.createElement('option');
+        option.value = account.id;
+        option.textContent = `${account.type} · ${account.number}`;
+        option.disabled = account.closed;
+        select.appendChild(option);
+      });
+      select.addEventListener('change', updateFundsFreezeState);
+      updateFundsFreezeState();
+    }
+
+    function closeFundsFreezeModal() {
+      const modal = document.getElementById('fundsFreezeModal');
+      if (modal) modal.remove();
+      document.body.style.overflow = '';
+    }
+
+    function updateFundsFreezeState() {
+      const accounts = <?php echo json_encode(array_map(static function ($account) {
+        return ['id' => (int)$account['id'], 'frozen' => !empty($account['funds_frozen']) && (empty($account['funds_frozen_until']) || strtotime($account['funds_frozen_until']) > time()), 'until' => $account['funds_frozen_until'] ?? null, 'closed' => ($account['status'] ?? '') === 'closed'];
+      }, $accounts), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
+      const id = Number(document.getElementById('fundsFreezeAccount').value);
+      const account = accounts.find(item => item.id === id);
+      const state = document.getElementById('fundsFreezeState');
+      const controls = document.getElementById('fundsFreezeControls');
+      const button = document.getElementById('fundsFreezeSubmit');
+      if (!account) { state.textContent = 'No available accounts.'; button.disabled = true; return; }
+      button.disabled = account.closed;
+      if (account.frozen) {
+        state.textContent = 'Funds frozen until ' + new Date(account.until.replace(' ', 'T')).toLocaleString();
+        state.style.color = '#b45309';
+        controls.style.display = 'none';
+        button.textContent = 'Unfreeze funds';
+      } else {
+        state.textContent = account.closed ? 'Closed account' : 'Funds available';
+        state.style.color = account.closed ? '#b91c1c' : '#15803d';
+        controls.style.display = account.closed ? 'none' : '';
+        button.textContent = 'Freeze funds';
+      }
+    }
+
+    function submitFundsFreeze() {
+      const accounts = <?php echo json_encode(array_map(static function ($account) {
+        return ['id' => (int)$account['id'], 'frozen' => !empty($account['funds_frozen']) && (empty($account['funds_frozen_until']) || strtotime($account['funds_frozen_until']) > time())];
+      }, $accounts), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
+      const accountId = Number(document.getElementById('fundsFreezeAccount').value);
+      const account = accounts.find(item => item.id === accountId);
+      const freeze = !(account && account.frozen);
+      const status = document.getElementById('fundsFreezeStatus');
+      const button = document.getElementById('fundsFreezeSubmit');
+      button.disabled = true;
+      status.textContent = 'Saving…';
+      fetch('<?php echo SITE_URL; ?>/api/admin-freeze-account.php', {
+        method: 'POST', credentials: 'same-origin', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({account_id:accountId, freeze:freeze, days:Number(document.getElementById('fundsFreezeDays').value), reason:document.getElementById('fundsFreezeReason').value, send_email:document.getElementById('fundsFreezeEmail').checked})
+      }).then(response => response.json()).then(data => {
+        if (!data.success) throw new Error(data.message || 'Could not update account funds');
+        showToast(data.message + (freeze && document.getElementById('fundsFreezeEmail').checked ? (data.email_sent ? ' · Email sent' : ' · Email could not be sent') : ''), 'success');
+        closeFundsFreezeModal();
+        location.reload();
+      }).catch(error => {
+        status.textContent = error.message;
+        button.disabled = false;
+      });
     }
 
     function closeUserCountryModal() {

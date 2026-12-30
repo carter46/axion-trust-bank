@@ -88,7 +88,8 @@ try {
     
     try {
         // Verify card belongs to user
-        $card = $cardModel->findById($cardId);
+        $cardStmt = $db->query('SELECT * FROM cards WHERE id = ? FOR UPDATE', [(int)$cardId]);
+        $card = $cardStmt ? $cardStmt->fetch() : null;
         
         if ($card === false) {
             throw new Exception('Database error while looking up card');
@@ -103,14 +104,22 @@ try {
         }
         
         // Verify source account belongs to user and has sufficient balance
-        $accountModel = new Account();
-        $sourceAccount = $accountModel->findById($sourceAccountId);
+        $sourceAccountStmt = $db->query('SELECT * FROM accounts WHERE id = ? FOR UPDATE', [(int)$sourceAccountId]);
+        $sourceAccount = $sourceAccountStmt ? $sourceAccountStmt->fetch() : null;
         
         if (!$sourceAccount || $sourceAccount['user_id'] != $userId) {
             throw new Exception('Source account not found or access denied');
         }
         
-        if ($sourceAccount['balance'] < $amount) {
+        $sourceFundsFrozen = !empty($sourceAccount['funds_frozen']) && (empty($sourceAccount['funds_frozen_until']) || strtotime($sourceAccount['funds_frozen_until']) > time());
+        if ($sourceFundsFrozen || ($sourceAccount['status'] ?? '') !== 'active') {
+            $db->rollback();
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Funds in this account are currently frozen, so this card funding cannot be made.']);
+            exit;
+        }
+        $sourceAvailableBefore = isset($sourceAccount['available_balance']) && $sourceAccount['available_balance'] !== null ? (float)$sourceAccount['available_balance'] : (float)$sourceAccount['balance'];
+        if ((float)$sourceAccount['balance'] < $amount || $sourceAvailableBefore < $amount) {
             throw new Exception('Insufficient balance in source account');
         }
         
@@ -120,10 +129,12 @@ try {
         
         // Calculate new balances
         $sourceBalanceAfter = $sourceBalanceBefore - $amount;
+        $sourceAvailableAfter = $sourceAvailableBefore - $amount;
         $cardBalanceAfter = $cardBalanceBefore + $amount;
         
         // Deduct from source account
-        $balanceUpdateResult = $accountModel->updateBalance($sourceAccountId, $amount, 'debit');
+        $balanceUpdateResult = $db->query('UPDATE accounts SET balance = ?, available_balance = ?, updated_at = NOW() WHERE id = ?', [$sourceBalanceAfter, $sourceAvailableAfter, (int)$sourceAccountId]);
+        if ($balanceUpdateResult === false) throw new Exception('Could not debit source account');
         
         // Note: Card balance will be updated by CardTransaction model
         
@@ -137,12 +148,15 @@ try {
             'category' => 'transfer',
             'expense_category' => 'card_funding',
             'description' => $description . ' - Card funding',
-            'status' => 'completed',
+            'status' => 'pending',
             'metadata' => [
                 'card_id' => $cardId,
                 'funding_type' => 'card_funding'
             ]
         ]);
+        if (empty($sourceTransaction['success'])) throw new Exception('Could not create source account transaction');
+        $completeSourceTransaction = $db->query("UPDATE transactions SET status = 'completed', balance_before = ?, balance_after = ?, completed_at = NOW() WHERE id = ? AND status = 'pending'", [(float)$sourceBalanceBefore, (float)$sourceBalanceAfter, (int)$sourceTransaction['transaction_id']]);
+        if ($completeSourceTransaction === false) throw new Exception('Could not complete source account transaction');
         
         // Create card transaction record (credit) - this will show in card transactions
         $cardTransactionModel = new CardTransaction();
@@ -160,6 +174,7 @@ try {
                 'source_account_number' => $sourceAccount['account_number']
             ]
         ]);
+        if (empty($cardTransaction['success'])) throw new Exception('Could not fund card');
         
         // Log activity
         if (function_exists('logActivity')) {

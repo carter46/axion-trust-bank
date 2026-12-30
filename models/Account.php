@@ -78,13 +78,22 @@ class Account {
         $newBalance = $type === 'credit' 
             ? $account['balance'] + $amount 
             : $account['balance'] - $amount;
+        $currentAvailable = isset($account['available_balance']) && $account['available_balance'] !== null
+            ? (float)$account['available_balance']
+            : (float)$account['balance'];
+        $newAvailable = $type === 'credit'
+            ? $currentAvailable + $amount
+            : $currentAvailable - $amount;
         
         if ($newBalance < 0 && abs($newBalance) > $account['overdraft_limit']) {
             return false; // Insufficient funds
         }
+        if ($type !== 'credit' && $newAvailable < 0) {
+            return false; // Funds are held or otherwise unavailable
+        }
         
         $sql = "UPDATE accounts SET balance = ?, available_balance = ?, updated_at = NOW() WHERE id = ?";
-        return $this->db->query($sql, [$newBalance, $newBalance, $accountId]);
+        return $this->db->query($sql, [$newBalance, $newAvailable, $accountId]);
     }
     
     public function freeze($accountId) {

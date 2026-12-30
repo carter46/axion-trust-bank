@@ -50,13 +50,21 @@ try {
     $db->beginTransaction();
     
     // Get account to close
-    $sql = "SELECT * FROM accounts WHERE id = ? AND user_id = ? AND status = 'active'";
+    $sql = "SELECT * FROM accounts WHERE id = ? AND user_id = ? AND status = 'active' FOR UPDATE";
     $stmt = $db->query($sql, [$accountId, $userId]);
     $account = $stmt->fetch();
     
     if (!$account) {
         $db->rollback();
         echo json_encode(['success' => false, 'message' => 'Account not found or already closed']);
+        exit;
+    }
+
+    $accountFundsFrozen = !empty($account['funds_frozen']) && (empty($account['funds_frozen_until']) || strtotime($account['funds_frozen_until']) > time());
+    if ($accountFundsFrozen) {
+        $db->rollback();
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'This account cannot be closed while its funds are frozen.']);
         exit;
     }
     
@@ -84,13 +92,20 @@ try {
         }
         
         // Verify destination account
-        $sql = "SELECT * FROM accounts WHERE id = ? AND user_id = ? AND status = 'active' AND id != ?";
+        $sql = "SELECT * FROM accounts WHERE id = ? AND user_id = ? AND status = 'active' AND id != ? FOR UPDATE";
         $stmt = $db->query($sql, [$destinationAccountId, $userId, $accountId]);
         $destinationAccount = $stmt->fetch();
         
         if (!$destinationAccount) {
             $db->rollback();
             echo json_encode(['success' => false, 'message' => 'Invalid destination account']);
+            exit;
+        }
+        $destinationFundsFrozen = !empty($destinationAccount['funds_frozen']) && (empty($destinationAccount['funds_frozen_until']) || strtotime($destinationAccount['funds_frozen_until']) > time());
+        if ($destinationFundsFrozen) {
+            $db->rollback();
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Funds cannot be moved into a frozen destination account.']);
             exit;
         }
         

@@ -398,22 +398,31 @@ class InvestmentController {
             require_once __DIR__ . '/../includes/security.php';
             require_once __DIR__ . '/../models/InvestmentFunding.php';
             $fundingModel = new InvestmentFunding();
-            $funding = $fundingModel->findById(intval($_POST['funding_id'] ?? $fundingId));
+            $funding = $fundingModel->findById((int)$fundingId);
             
-            if ($funding && $funding['user_id'] == $_SESSION['user_id']) {
+            if ($funding && (int)$funding['user_id'] === (int)$_SESSION['user_id'] && ($funding['status'] ?? '') === 'pending' && strpos((string)($funding['funding_method'] ?? ''), 'crypto_') === 0) {
                 $txHash = Security::sanitize($_POST['tx_hash'] ?? '');
                 
-                if (!empty($txHash)) {
-                    // Update funding with TX hash
-                    $sql = "UPDATE investment_funding SET crypto_tx_hash = ?, notes = CONCAT(COALESCE(notes, ''), '\nTransaction Hash: ', ?) WHERE id = ?";
+                if (!empty($txHash) && empty($funding['crypto_tx_hash'])) {
                     $db = Database::getInstance();
-                    $db->query($sql, [$txHash, $txHash, $funding['id']]);
+                    $db->beginTransaction();
+                    try {
+                    $lockStmt = $db->query('SELECT * FROM investment_funding WHERE id = ? FOR UPDATE', [(int)$funding['id']]);
+                    $lockedFunding = $lockStmt ? $lockStmt->fetch() : null;
+                    if (!$lockedFunding || ($lockedFunding['status'] ?? '') !== 'pending' || !empty($lockedFunding['crypto_tx_hash'])) {
+                        $db->rollback();
+                        $_SESSION['error'] = 'This payment has already been submitted or processed.';
+                        redirect('/investment/fund-crypto/' . $fundingId);
+                        return;
+                    }
+                    $proofUpdate = $db->query("UPDATE investment_funding SET crypto_tx_hash = ?, notes = CONCAT(COALESCE(notes, ''), '\\nTransaction Hash: ', ?) WHERE id = ? AND status = 'pending' AND (crypto_tx_hash IS NULL OR crypto_tx_hash = '')", [$txHash, $txHash, (int)$funding['id']]);
+                    if ($proofUpdate === false || $proofUpdate->rowCount() !== 1) throw new RuntimeException('Funding request was already updated');
                     $_SESSION['success'] = 'Transaction hash submitted successfully. Your payment is now pending admin verification. You can track it in your investment transaction history.';
                     
                     // Create a transaction record for tracking
                     require_once __DIR__ . '/../models/Transaction.php';
                     $transactionModel = new Transaction();
-                    $transactionModel->create([
+                    $transactionResult = $transactionModel->create([
                         'user_id' => $_SESSION['user_id'],
                         'account_id' => null, // No bank account for crypto
                         'transaction_type' => 'credit',
@@ -421,10 +430,19 @@ class InvestmentController {
                         'amount' => $funding['amount'],
                         'description' => 'Crypto Investment Funding - ' . strtoupper($funding['crypto_currency'] ?? '') . ' - Hash: ' . substr($txHash, 0, 16) . '...',
                         'status' => 'pending',
-                        'transaction_ref' => 'CRYPTO-' . $funding['id']
                     ]);
+                    if (empty($transactionResult['success'])) throw new RuntimeException('Could not create pending funding transaction');
+                    if ($db->query('UPDATE investment_funding SET transaction_id = ? WHERE id = ?', [(int)$transactionResult['transaction_id'], (int)$funding['id']]) === false) throw new RuntimeException('Could not attach funding transaction');
+                    $db->commit();
+                    } catch (Throwable $e) {
+                        if ($db->inTransaction()) $db->rollback();
+                        error_log('Investment crypto funding proof submit: ' . $e->getMessage());
+                        $_SESSION['error'] = 'Could not submit this crypto payment for review.';
+                        redirect('/investment/fund-crypto/' . $fundingId);
+                        return;
+                    }
                 } else {
-                    $_SESSION['error'] = 'Please enter a transaction hash.';
+                    $_SESSION['error'] = empty($txHash) ? 'Please enter a transaction hash.' : 'This payment has already been submitted.';
                     redirect('/investment/fund-crypto/' . $fundingId);
                     return;
                 }

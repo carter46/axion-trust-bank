@@ -270,8 +270,8 @@ tr:hover {
 </style>
 
 <div class="page-header">
-    <h1>Investment Funding Management</h1>
-    <p style="color: #666;">Approve or reject pending crypto funding requests</p>
+    <h1>External Funding Management</h1>
+    <p style="color: #666;">Review bank transfer and crypto deposits, then approve or reject them.</p>
 </div>
 
 <div class="tab-navigation">
@@ -285,8 +285,8 @@ tr:hover {
         <?php if (empty($pendingFunding ?? [])): ?>
             <div class="empty-state">
                 <i class="fas fa-check-circle"></i>
-                <h3>No Pending Crypto Funding</h3>
-                <p>All crypto funding requests have been processed.</p>
+                <h3>No Pending External Funding</h3>
+                <p>There are no deposits waiting for review.</p>
             </div>
         <?php else: ?>
             <table>
@@ -295,8 +295,8 @@ tr:hover {
                         <th>Date</th>
                         <th>User</th>
                         <th>Amount</th>
-                        <th>Crypto</th>
-                        <th>Transaction Hash</th>
+                        <th>Method / Account</th>
+                        <th>Payment Reference</th>
                         <th>Status</th>
                         <th>Actions</th>
                     </tr>
@@ -312,9 +312,9 @@ tr:hover {
                             </div>
                         </td>
                         <td><strong><?php echo formatCurrency($funding['amount']); ?></strong></td>
-                        <td><?php echo strtoupper($funding['crypto_currency'] ?? ''); ?></td>
+                        <td><?php echo ($funding['funding_method'] ?? '') === 'bank_transfer' ? 'Bank transfer · account #' . (int)($funding['destination_account_id'] ?? 0) : htmlspecialchars(strtoupper($funding['crypto_currency'] ?? '')); ?></td>
                         <td>
-                            <div class="tx-hash"><?php echo htmlspecialchars($funding['crypto_tx_hash'] ?? 'N/A'); ?></div>
+                            <div class="tx-hash"><?php echo htmlspecialchars(($funding['funding_method'] ?? '') === 'bank_transfer' ? (preg_match('/Bank reference:\s*([^\r\n]+)/', (string)($funding['notes'] ?? ''), $ref) ? $ref[1] : 'N/A') : ($funding['crypto_tx_hash'] ?? 'N/A')); ?></div>
                         </td>
                         <td>
                             <span class="status-badge status-<?php echo $funding['status']; ?>">
@@ -343,8 +343,8 @@ tr:hover {
         <?php if (empty($allFunding ?? [])): ?>
             <div class="empty-state">
                 <i class="fas fa-inbox"></i>
-                <h3>No Crypto Funding History</h3>
-                <p>No crypto funding requests found.</p>
+                <h3>No External Funding History</h3>
+                <p>No external deposit requests found.</p>
             </div>
         <?php else: ?>
             <table>
@@ -353,8 +353,8 @@ tr:hover {
                         <th>Date</th>
                         <th>User</th>
                         <th>Amount</th>
-                        <th>Crypto</th>
-                        <th>Transaction Hash</th>
+                        <th>Method / Account</th>
+                        <th>Payment Reference</th>
                         <th>Status</th>
                         <th>Processed By</th>
                         <th>Actions</th>
@@ -371,9 +371,9 @@ tr:hover {
                             </div>
                         </td>
                         <td><strong><?php echo formatCurrency($funding['amount']); ?></strong></td>
-                        <td><?php echo strtoupper($funding['crypto_currency'] ?? ''); ?></td>
+                        <td><?php echo ($funding['funding_method'] ?? '') === 'bank_transfer' ? 'Bank transfer · account #' . (int)($funding['destination_account_id'] ?? 0) : htmlspecialchars(strtoupper($funding['crypto_currency'] ?? '')); ?></td>
                         <td>
-                            <div class="tx-hash"><?php echo htmlspecialchars($funding['crypto_tx_hash'] ?? 'N/A'); ?></div>
+                            <div class="tx-hash"><?php echo htmlspecialchars(($funding['funding_method'] ?? '') === 'bank_transfer' ? (preg_match('/Bank reference:\s*([^\r\n]+)/', (string)($funding['notes'] ?? ''), $ref) ? $ref[1] : 'Awaiting reference') : ($funding['crypto_tx_hash'] ?? 'N/A')); ?></div>
                         </td>
                         <td>
                             <span class="status-badge status-<?php echo $funding['status']; ?>">
@@ -394,7 +394,7 @@ tr:hover {
                             ?>
                         </td>
                         <td>
-                            <?php if ($funding['status'] === 'pending' && !empty($funding['crypto_tx_hash'])): ?>
+                            <?php if ($funding['status'] === 'pending' && (($funding['funding_method'] ?? '') === 'bank_transfer' ? strpos((string)($funding['notes'] ?? ''), 'Bank reference:') !== false : !empty($funding['crypto_tx_hash']))): ?>
                                 <button class="btn-approve" onclick="approveFunding(<?php echo $funding['id']; ?>)">
                                     <i class="fas fa-check"></i> Approve
                                 </button>
@@ -405,7 +405,7 @@ tr:hover {
                                 <span style="color: #9ca3af; font-size: 12px;">
                                     <?php 
                                     if (empty($funding['crypto_tx_hash'])) {
-                                        echo 'Awaiting TX Hash';
+                                        echo ($funding['funding_method'] ?? '') === 'bank_transfer' ? 'Awaiting bank reference' : 'Awaiting TX Hash';
                                     } else {
                                         echo 'Processed';
                                     }
@@ -425,7 +425,7 @@ tr:hover {
 <div id="rejectModal" class="modal">
     <div class="modal-content">
         <div class="modal-header">
-            <h2>Reject Crypto Funding</h2>
+            <h2>Reject External Funding</h2>
             <button onclick="closeRejectModal()" style="float: right; background: none; border: none; font-size: 24px; cursor: pointer;">&times;</button>
         </div>
         <form method="POST" action="<?php echo SITE_URL; ?>/admin/investment-funding">
@@ -466,7 +466,7 @@ function showTab(tab) {
 }
 
 function approveFunding(fundingId) {
-    if (confirm('Are you sure you want to approve this crypto funding request? The user\'s investment balance will be credited.')) {
+    if (confirm('Approve this external funding request? The destination account or investment balance will be credited.')) {
         const form = document.createElement('form');
         form.method = 'POST';
         form.action = '<?php echo SITE_URL; ?>/admin/investment-funding';

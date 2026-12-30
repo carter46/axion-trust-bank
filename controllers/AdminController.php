@@ -1973,12 +1973,14 @@ class AdminController {
             
             $action = $_POST['action'] ?? '';
             $fundingId = intval($_POST['funding_id'] ?? 0);
+            $fundingRecord = $fundingId > 0 ? $fundingModel->findById($fundingId) : null;
+            $fundingLabel = ($fundingRecord['funding_method'] ?? '') === 'bank_transfer' ? 'Bank deposit' : 'Crypto funding';
             
             if ($action === 'approve') {
                 $result = $fundingModel->approveCryptoFunding($fundingId, $_SESSION['user_id']);
                 if ($result['success']) {
-                    $_SESSION['success'] = 'Crypto funding approved successfully';
-                    logActivity($_SESSION['user_id'], 'CRYPTO_FUNDING_APPROVED', "Approved crypto funding #$fundingId");
+                    $_SESSION['success'] = $fundingLabel . ' approved successfully';
+                    logActivity($_SESSION['user_id'], 'EXTERNAL_FUNDING_APPROVED', "Approved {$fundingLabel} #$fundingId");
                 } else {
                     $_SESSION['error'] = $result['message'] ?? 'Failed to approve funding';
                 }
@@ -1992,8 +1994,8 @@ class AdminController {
                 
                 $result = $fundingModel->rejectCryptoFunding($fundingId, $_SESSION['user_id'], $reason);
                 if ($result['success']) {
-                    $_SESSION['success'] = 'Crypto funding rejected successfully';
-                    logActivity($_SESSION['user_id'], 'CRYPTO_FUNDING_REJECTED', "Rejected crypto funding #$fundingId: $reason");
+                    $_SESSION['success'] = $fundingLabel . ' rejected successfully';
+                    logActivity($_SESSION['user_id'], 'EXTERNAL_FUNDING_REJECTED', "Rejected {$fundingLabel} #$fundingId: $reason");
                 } else {
                     $_SESSION['error'] = $result['message'] ?? 'Failed to reject funding';
                 }

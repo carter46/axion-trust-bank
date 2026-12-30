@@ -39,6 +39,11 @@ class TransferController {
                 $_SESSION['error'] = 'Invalid amount';
                 redirect('/transfer/internal');
             }
+
+            if (!$this->userCanAccessAccount($fromAccountId) || !$this->userCanAccessAccount($toAccountId)) {
+                $_SESSION['error'] = 'Account not found or access denied.';
+                redirect('/transfer/internal');
+            }
             
             $transferModel = new Transfer();
             $result = $transferModel->internal($fromAccountId, $toAccountId, $amount, $description);
@@ -71,6 +76,11 @@ class TransferController {
             
             if ($amount <= 0) {
                 $_SESSION['error'] = 'Invalid amount';
+                redirect('/transfer/domestic');
+            }
+
+            if (!$this->userCanAccessAccount($fromAccountId)) {
+                $_SESSION['error'] = 'Source account not found or access denied.';
                 redirect('/transfer/domestic');
             }
             
@@ -117,6 +127,11 @@ class TransferController {
                 $_SESSION['error'] = 'Invalid amount';
                 redirect('/transfer/international');
             }
+
+            if (!$this->userCanAccessAccount($fromAccountId)) {
+                $_SESSION['error'] = 'Source account not found or access denied.';
+                redirect('/transfer/international');
+            }
             
             $transferModel = new Transfer();
             $result = $transferModel->international($fromAccountId, $beneficiaryId, $amount, $description);
@@ -151,6 +166,7 @@ class TransferController {
         requireLogin();
         
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            requireNotRestrictedForFinancialActions();
             $fromAccountId = intval($_POST['from_account']);
             $beneficiaryId = intval($_POST['beneficiary']);
             $amount = floatval($_POST['amount']);
@@ -158,6 +174,11 @@ class TransferController {
             
             if ($amount <= 0) {
                 $_SESSION['error'] = 'Invalid amount';
+                redirect('/transfer/external');
+            }
+
+            if (!$this->userCanAccessAccount($fromAccountId)) {
+                $_SESSION['error'] = 'Source account not found or access denied.';
                 redirect('/transfer/external');
             }
             
@@ -188,6 +209,16 @@ class TransferController {
         ];
         
         include __DIR__ . '/../views/transfer/external.php';
+    }
+
+    private function userCanAccessAccount($accountId) {
+        $accountId = (int)$accountId;
+        if ($accountId <= 0) return false;
+        $account = (new Account())->findById($accountId);
+        if (!$account) return false;
+        if ((int)$account['user_id'] === (int)$_SESSION['user_id']) return true;
+        require_once __DIR__ . '/../models/JointAccount.php';
+        return (new JointAccount())->userHasAccess((int)$_SESSION['user_id'], $accountId);
     }
     
     public function beneficiary() {

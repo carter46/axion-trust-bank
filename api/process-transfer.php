@@ -166,6 +166,19 @@ try {
         exit;
     }
 
+    // Funds freezes are independent from the user's login status and the account's
+    // operational status. The timestamp makes a freeze expire without a cron job.
+    if (!empty($account['funds_frozen']) &&
+        (empty($account['funds_frozen_until']) || strtotime($account['funds_frozen_until']) > time())) {
+        http_response_code(403);
+        echo json_encode([
+            'success' => false,
+            'error_type' => 'account_funds_frozen',
+            'message' => 'Funds in this account are currently frozen, so transfers cannot be made. Please contact support or try again after the freeze expires.',
+        ]);
+        exit;
+    }
+
     // User enters amount in display currency; debit account in its stored currency when they differ.
     $accountCurrency = getAccountStoredCurrency($account);
     if ($amountCurrency === '' || strtoupper($amountCurrency) === $accountCurrency) {
@@ -198,7 +211,7 @@ try {
         : (float)$account['balance'];
     $currentBalance = (float)$account['balance'];
     
-    if ($availableBalance < $totalDeduction && $currentBalance < $totalDeduction) {
+    if ($availableBalance < $totalDeduction) {
         http_response_code(400);
         echo json_encode([
             'success' => false,
@@ -566,11 +579,26 @@ try {
     $db->beginTransaction();
     
     // Re-fetch account inside transaction for consistency
-    $stmt = $db->query("SELECT * FROM accounts WHERE id = ? AND status = 'active'", [$fromAccountId]);
+    $stmt = $db->query("SELECT * FROM accounts WHERE id = ? AND status = 'active' FOR UPDATE", [$fromAccountId]);
     $account = dbFetchRow($stmt);
     
     if (!$account) {
         throw new Exception('Account is no longer available for transfers');
+    }
+    if (!empty($account['funds_frozen']) && (empty($account['funds_frozen_until']) || strtotime($account['funds_frozen_until']) > time())) {
+        $db->rollback();
+        http_response_code(403);
+        echo json_encode(['success' => false, 'error_type' => 'account_funds_frozen', 'message' => 'Funds in this account are currently frozen, so transfers cannot be made.']);
+        exit;
+    }
+    $availableBalance = isset($account['available_balance']) && $account['available_balance'] !== null
+        ? (float)$account['available_balance']
+        : (float)$account['balance'];
+    if ($availableBalance < $totalDeduction || (float)$account['balance'] < $totalDeduction) {
+        $db->rollback();
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error_type' => 'insufficient_balance', 'message' => 'Insufficient available funds. Refresh your balance and try again.']);
+        exit;
     }
     
     // Determine transaction status based on user account status and transaction override
@@ -610,8 +638,9 @@ try {
     // Deduct from account only if transaction is not failed
     if ($shouldDeductBalance) {
         $newBalance = $account['balance'] - $totalDeduction;
+        $newAvailableBalance = max(0, (float)$availableBalance - $totalDeduction);
         $sql = "UPDATE accounts SET balance = ?, available_balance = ? WHERE id = ?";
-        $db->query($sql, [$newBalance, $newBalance, $fromAccountId]);
+        if ($db->query($sql, [$newBalance, $newAvailableBalance, $fromAccountId]) === false) throw new Exception('Could not update source account balance');
     } else {
         // For failed transactions, balance remains unchanged
         $newBalance = $account['balance'];
@@ -695,11 +724,17 @@ try {
     if ($transferType === 'internal' && $transactionStatus !== 'failed') {
         // Find recipient account by account number
         $recipientAccountNumber = $recipientInfo['account_number'];
-        $sqlRecipient = "SELECT * FROM accounts WHERE account_number = ? AND status = 'active' LIMIT 1";
+        $sqlRecipient = "SELECT * FROM accounts WHERE account_number = ? AND status = 'active' LIMIT 1 FOR UPDATE";
         $stmtRecipient = $db->query($sqlRecipient, [$recipientAccountNumber]);
         $recipientAccount = dbFetchRow($stmtRecipient);
         
         if ($recipientAccount) {
+            if (!empty($recipientAccount['funds_frozen']) && (empty($recipientAccount['funds_frozen_until']) || strtotime($recipientAccount['funds_frozen_until']) > time())) {
+                $db->rollback();
+                http_response_code(403);
+                echo json_encode(['success' => false, 'error_type' => 'recipient_account_funds_frozen', 'message' => 'The destination account currently has frozen funds and cannot receive this transfer.']);
+                exit;
+            }
             // Credit recipient in their account ledger currency (convert if needed)
             $recipientLedgerCurrency = getAccountStoredCurrency($recipientAccount);
             $creditAmount = $amount;
@@ -712,9 +747,10 @@ try {
                 $creditAmount = round($amount * $creditRate, 2);
             }
 
-            $recipientNewBalance = $recipientAccount['balance'] + $creditAmount;
+            $recipientNewBalance = (float)$recipientAccount['balance'] + $creditAmount;
+            $recipientAvailableBalance = (isset($recipientAccount['available_balance']) && $recipientAccount['available_balance'] !== null ? (float)$recipientAccount['available_balance'] : (float)$recipientAccount['balance']) + $creditAmount;
             $sqlUpdateRecipient = "UPDATE accounts SET balance = ?, available_balance = ? WHERE id = ?";
-            $db->query($sqlUpdateRecipient, [$recipientNewBalance, $recipientNewBalance, $recipientAccount['id']]);
+            if ($db->query($sqlUpdateRecipient, [$recipientNewBalance, $recipientAvailableBalance, $recipientAccount['id']]) === false) throw new Exception('Could not update recipient account balance');
             
             // Create credit transaction for recipient
             $recipientTransactionRef = 'TXN' . strtoupper(uniqid());
@@ -761,6 +797,8 @@ try {
             
             // Log activity for recipient
             logActivity($recipientAccount['user_id'], 'receive_transfer', "Received " . formatCurrency($creditAmount, $recipientLedgerCurrency, $recipientLedgerCurrency) . " from $senderName");
+        } else {
+            throw new Exception('Destination account is no longer available. No transfer was completed.');
         }
     }
     

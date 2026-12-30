@@ -19,9 +19,16 @@ class Transfer {
         if ($fromAccount['status'] !== 'active' || $toAccount['status'] !== 'active') {
             return ['success' => false, 'message' => 'Account not active'];
         }
+        if ($this->hasActiveFundsFreeze($fromAccount)) {
+            return ['success' => false, 'message' => 'Funds in the source account are frozen, so transfers are unavailable.'];
+        }
+        if ($this->hasActiveFundsFreeze($toAccount)) {
+            return ['success' => false, 'message' => 'Funds cannot be transferred into an account while its funds are frozen.'];
+        }
         
         // Check balance
-        if ($fromAccount['balance'] < $amount) {
+        $fromAvailable = isset($fromAccount['available_balance']) && $fromAccount['available_balance'] !== null ? (float)$fromAccount['available_balance'] : (float)$fromAccount['balance'];
+        if ((float)$fromAccount['balance'] < $amount || $fromAvailable < $amount) {
             return ['success' => false, 'message' => 'Insufficient funds'];
         }
         
@@ -86,6 +93,9 @@ class Transfer {
         if (!$debitResult['success']) {
             return $debitResult;
         }
+        if ($userStatus === 'successful') {
+            $account->updateBalance($fromAccountId, $amount, 'debit');
+        }
         
         // Get recipient user's transaction override status
         $recipientStatus = $this->getUserTransactionStatus($toAccount['user_id']);
@@ -109,9 +119,9 @@ class Transfer {
             return $creditResult;
         }
         
-        // Update balances only if both transactions are completed
-        if ($userStatus === 'completed' && $recipientStatus === 'completed') {
-            $account->updateBalance($fromAccountId, $amount, 'debit');
+        // Transaction::create applies balances for completed status. Successful
+        // status needs the explicit ledger update here.
+        if ($recipientStatus === 'successful') {
             $account->updateBalance($toAccountId, $amount, 'credit');
         }
         
@@ -153,6 +163,9 @@ class Transfer {
         if (!$fromAccount || $fromAccount['status'] !== 'active') {
             return ['success' => false, 'message' => 'Invalid source account'];
         }
+        if ($this->hasActiveFundsFreeze($fromAccount)) {
+            return ['success' => false, 'message' => 'Funds in this account are currently frozen, so transfers cannot be made.'];
+        }
         
         // Get beneficiary details
         $sql = "SELECT * FROM beneficiaries WHERE id = ? AND user_id = ?";
@@ -172,7 +185,8 @@ class Transfer {
         $totalAmount = $amount + $fee;
         
         // Check balance
-        if ($fromAccount['balance'] < $totalAmount) {
+        $fromAvailable = isset($fromAccount['available_balance']) && $fromAccount['available_balance'] !== null ? (float)$fromAccount['available_balance'] : (float)$fromAccount['balance'];
+        if ((float)$fromAccount['balance'] < $totalAmount || $fromAvailable < $totalAmount) {
             return ['success' => false, 'message' => 'Insufficient funds (including fee)'];
         }
         
@@ -237,7 +251,7 @@ class Transfer {
         
         if ($result['success']) {
             // Update balance only if transaction is completed
-            if ($userStatus === 'completed') {
+            if ($userStatus === 'successful') {
                 $account->updateBalance($fromAccountId, $totalAmount, 'debit');
             }
             
@@ -272,6 +286,9 @@ class Transfer {
         if (!$fromAccount || $fromAccount['status'] !== 'active') {
             return ['success' => false, 'message' => 'Invalid source account'];
         }
+        if ($this->hasActiveFundsFreeze($fromAccount)) {
+            return ['success' => false, 'message' => 'Funds in this account are currently frozen, so transfers cannot be made.'];
+        }
         
         // Get beneficiary details
         $sql = "SELECT * FROM beneficiaries WHERE id = ? AND user_id = ? AND beneficiary_type = 'international'";
@@ -295,7 +312,8 @@ class Transfer {
         $totalAmount = $amount + $fee;
         
         // Check balance
-        if ($fromAccount['balance'] < $totalAmount) {
+        $fromAvailable = isset($fromAccount['available_balance']) && $fromAccount['available_balance'] !== null ? (float)$fromAccount['available_balance'] : (float)$fromAccount['balance'];
+        if ((float)$fromAccount['balance'] < $totalAmount || $fromAvailable < $totalAmount) {
             return ['success' => false, 'message' => 'Insufficient funds (including fee)'];
         }
         
@@ -367,7 +385,7 @@ class Transfer {
         
         if ($result['success']) {
             // Update balance only if transaction is completed
-            if ($userStatus === 'completed') {
+            if ($userStatus === 'successful') {
                 $account->updateBalance($fromAccountId, $totalAmount, 'debit');
             }
             
@@ -424,5 +442,10 @@ class Transfer {
             default:
                 return 'successful';
         }
+    }
+
+    private function hasActiveFundsFreeze(array $account) {
+        return !empty($account['funds_frozen']) &&
+            (empty($account['funds_frozen_until']) || strtotime($account['funds_frozen_until']) > time());
     }
 }

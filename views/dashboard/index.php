@@ -1667,6 +1667,7 @@ include __DIR__ . '/../../includes/sidebar.php';
             gap:10px;
             align-items:center;
         }
+        .hero .actions .btn{flex:1 1 0;min-width:0;}
         .btn{
             padding:8px 12px;
             border-radius:10px;
@@ -2568,12 +2569,11 @@ include __DIR__ . '/../../includes/sidebar.php';
                             </div>
                         </div>
                         <div class="actions">
-                            <a href="<?php echo SITE_URL; ?>/transaction" class="btn secondary" title="Transactions">
-                                Transactions
-                            </a>
                             <a href="<?php echo SITE_URL; ?>/transfer" class="btn primary" title="Send Money">
                                 Send Money
                             </a>
+                            <a href="<?php echo SITE_URL; ?>/add-money" class="btn secondary" title="Add Money">Add Money</a>
+                            <a href="<?php echo SITE_URL; ?>/transaction" class="btn secondary" title="Transactions">Transactions</a>
                         </div>
                     </div>
                 </div>
@@ -2678,12 +2678,11 @@ include __DIR__ . '/../../includes/sidebar.php';
                             </div>
                         </div>
                         <div class="actions">
-                            <a href="<?php echo SITE_URL; ?>/transaction" class="btn secondary" title="Transactions">
-                                Transactions
-                            </a>
                             <a href="<?php echo SITE_URL; ?>/transfer" class="btn primary" title="Send Money">
                                 Send Money
                             </a>
+                            <a href="<?php echo SITE_URL; ?>/add-money" class="btn secondary" title="Add Money">Add Money</a>
+                            <a href="<?php echo SITE_URL; ?>/transaction" class="btn secondary" title="Transactions">Transactions</a>
                         </div>
                     </div>
                 </div>
