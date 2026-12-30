@@ -2034,6 +2034,16 @@ include __DIR__ . '/../../includes/sidebar.php';
                 min-width: 100px;
                 padding: 10px 12px;
             }
+            .hero .actions {
+                gap: 6px;
+            }
+            .hero .actions .btn {
+                flex: 1 1 0;
+                min-width: 0;
+                padding: 7px 3px;
+                font-size: 11px;
+                white-space: nowrap;
+            }
             .transaction-item {
                 flex-wrap: wrap;
             }
